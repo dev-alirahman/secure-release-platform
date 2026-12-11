@@ -17,6 +17,7 @@ test('Kubernetes policy requires a digest and binds the image repository to one 
   assert.deepEqual(spec.validationActions, ['Deny']);
   assert.equal(spec.validationConfigurations.verifyDigest, true);
   assert.equal(spec.failurePolicy, 'Fail');
+  assert.equal(spec.webhookConfiguration.timeoutSeconds, 30);
   assert.deepEqual(spec.matchImageReferences, [{ expression: 'true' }]);
   assert.ok(spec.validations[0].expression.includes('size(images.containers) > 0'));
   assert.ok(spec.validations[0].expression.includes(repository + '@sha256:'));
@@ -37,6 +38,7 @@ test('Kubernetes production policy requires evidence from the separate promotion
   assert.equal(spec.attestors[1].cosign.keyless.identities[0].subject, promotionIdentity);
   assert.deepEqual(spec.attestations.map((entry) => entry.name), ['sbom', 'scan', 'promotion']);
   assert.ok(spec.validations[3].expression.includes('attestors.promotionWorkflow'));
+  assert.ok(spec.validations[3].expression.includes('explicit-policy-denial-v1'));
 });
 
 test('Kubernetes release pod uses an immutable image and restricts runtime privileges', () => {

@@ -45,7 +45,8 @@ export function signaturePolicy(namespace, imageRepository, identity, promotionI
     attestations.push({ name: 'promotion', intoto: { type: predicateTypes.promotion } });
     validations.push({
       expression: 'images.containers.all(image, verifyAttestationSignatures(image, attestations.promotion, ' +
-        '[attestors.promotionWorkflow]) > 0 && extractPayload(image, attestations.promotion).predicate.decision == "approved")',
+        '[attestors.promotionWorkflow]) > 0 && extractPayload(image, attestations.promotion).predicate.decision == "approved" && ' +
+        'extractPayload(image, attestations.promotion).predicate.gate == "explicit-policy-denial-v1")',
       message: 'Release Evidence image requires an approved promotion attestation',
     });
   }
@@ -56,6 +57,7 @@ export function signaturePolicy(namespace, imageRepository, identity, promotionI
     metadata: { name: 'release-signer-' + namespace },
     spec: {
       failurePolicy: 'Fail',
+      webhookConfiguration: { timeoutSeconds: 30 },
       validationActions: ['Deny'],
       evaluation: { admission: { enabled: true }, background: { enabled: false } },
       matchConstraints: {

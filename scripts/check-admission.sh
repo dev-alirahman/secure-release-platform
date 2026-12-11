@@ -48,14 +48,16 @@ kubectl wait --for='jsonpath={.status.conditionStatus.ready}'=true \
   imagevalidatingpolicies --all --timeout=90s
 
 expect_rejection() {
-  local namespace="$1" image="$2" name="$3" policy="release-signer-$1"
+  local namespace="$1" image="$2" name="$3" reason="$4" policy="release-signer-$1"
   node scripts/kubernetes.mjs pod "$namespace" "$image" "$name" > "evidence/$name-pod.json"
   for ((attempt = 1; attempt <= 8; attempt++)); do
     if kubectl create --dry-run=server -f "evidence/$name-pod.json" > "evidence/$name.txt" 2>&1; then
       sleep 3
       continue
     fi
-    if grep -Fq "$policy" "evidence/$name.txt"; then
+    if grep -Fq 'denied the request:' "evidence/$name.txt" &&
+       grep -Fq "Policy $policy failed:" "evidence/$name.txt" &&
+       grep -Fq "$reason" "evidence/$name.txt"; then
       printf '%s rejected by %s\n' "$name" "$policy"
       cat "evidence/$name.txt"
       return 0
@@ -68,9 +70,9 @@ expect_rejection() {
 }
 
 if [[ "$mode" == staging ]]; then
-  expect_rejection release-evidence "$UNSIGNED_IMAGE" unsigned-image
-  expect_rejection release-evidence-other-signer "$RELEASE_IMAGE" unapproved-signer
-  expect_rejection release-evidence "$SIGNED_ONLY_IMAGE" missing-release-evidence
+  expect_rejection release-evidence "$UNSIGNED_IMAGE" unsigned-image 'requires the approved workflow signature'
+  expect_rejection release-evidence-other-signer "$RELEASE_IMAGE" unapproved-signer 'requires the approved workflow signature'
+  expect_rejection release-evidence "$SIGNED_ONLY_IMAGE" missing-release-evidence 'requires a signed CycloneDX SBOM'
 else
   promotion_type=$(node scripts/evidence.mjs type promotion)
   if cosign verify-attestation --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF" \
@@ -79,7 +81,7 @@ else
     node scripts/evidence.mjs existing-promotion
     printf 'Reusing a verified promotion for %s.\n' "$RELEASE_IMAGE"
   else
-    expect_rejection "$deployment_namespace" "$RELEASE_IMAGE" missing-promotion
+    expect_rejection "$deployment_namespace" "$RELEASE_IMAGE" missing-promotion 'requires an approved promotion attestation'
     cosign attest --yes --type "$promotion_type" --predicate evidence/promotion-predicate.json "$RELEASE_IMAGE"
   fi
 fi

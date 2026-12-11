@@ -91,13 +91,13 @@ if (import.meta.main) {
     const scan = readVerifiedPredicate(readFileSync('evidence/verified-scan.json', 'utf8'), predicateTypes.scan, image);
     const staging = readVerifiedPredicate(readFileSync('evidence/verified-staging.json', 'utf8'), predicateTypes.staging, image);
     const release = verifyPromotionInputs(scan, staging, image);
-    console.log(JSON.stringify({ release, decision: 'approved', actor: process.env.GITHUB_ACTOR,
+    console.log(JSON.stringify({ release, decision: 'approved', gate: 'explicit-policy-denial-v1', actor: process.env.GITHUB_ACTOR,
       promotion_run: process.env.PROMOTION_RUN_URL }, null, 2));
   } else if (operation === 'existing-promotion') {
     const record = JSON.parse(readFileSync('evidence/promotion-predicate.json'));
     const prior = readVerifiedPredicate(readFileSync('evidence/existing-promotion.json', 'utf8'),
       predicateTypes.promotion, record.release.image);
-    if (prior.decision !== 'approved' || prior.release?.image !== record.release.image ||
+    if (prior.decision !== 'approved' || prior.gate !== record.gate || prior.release?.image !== record.release.image ||
         prior.release?.revision !== record.release.revision || prior.release?.run_url !== record.release.run_url) {
       throw new Error('Existing promotion does not match the verified release.');
     }
