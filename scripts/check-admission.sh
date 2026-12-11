@@ -6,13 +6,13 @@ kubectl() { command kubectl --context "$context" "$@"; }
 
 diagnostics() {
   kubectl -n release-evidence get events --sort-by=.lastTimestamp > evidence/kubernetes-events.txt 2>&1 || true
-  kubectl get namespacedimagevalidatingpolicies --all-namespaces -o yaml > evidence/policy-status.yaml 2>&1 || true
+  kubectl get imagevalidatingpolicies -o yaml > evidence/policy-status.yaml 2>&1 || true
   kubectl get validatingwebhookconfigurations -o yaml > evidence/admission-registration.yaml 2>&1 || true
 }
 trap diagnostics EXIT
 
 helm repo add kyverno https://kyverno.github.io/kyverno/
-helm upgrade --install kyverno kyverno/kyverno --version 3.8.2 \
+helm upgrade --install kyverno kyverno/kyverno --version 3.9.2 \
   --kube-context "$context" --namespace kyverno --create-namespace --wait --timeout 8m
 
 registry_secret() {
@@ -34,7 +34,7 @@ node scripts/kubernetes.mjs policy release-evidence-other-signer \
   "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/alternative.yml@refs/heads/main" |
   kubectl apply -f -
 kubectl wait --for='jsonpath={.status.conditionStatus.ready}'=true \
-  namespacedimagevalidatingpolicies --all --all-namespaces --timeout=90s
+  imagevalidatingpolicies --all --timeout=90s
 
 expect_rejection() {
   local namespace="$1" image="$2" name="$3" policy="release-signer-$1"

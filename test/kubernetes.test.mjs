@@ -11,9 +11,9 @@ const release = {
 
 test('Kubernetes policy requires a digest and binds the image repository to one exact signer and namespace', () => {
   const identity = 'https://github.com/example/release/.github/workflows/ci.yml@refs/heads/main';
-  const { spec, kind, metadata } = signaturePolicy(trustNamespaces.release, repository, identity);
-  assert.equal(kind, 'NamespacedImageValidatingPolicy');
-  assert.equal(metadata.namespace, trustNamespaces.release);
+  const { spec, kind } = signaturePolicy(trustNamespaces.release, repository, identity);
+  assert.equal(kind, 'ImageValidatingPolicy');
+  assert.equal(spec.matchConstraints.namespaceSelector.matchLabels['kubernetes.io/metadata.name'], trustNamespaces.release);
   assert.deepEqual(spec.validationActions, ['Deny']);
   assert.equal(spec.validationConfigurations.verifyDigest, true);
   assert.equal(spec.failurePolicy, 'Fail');

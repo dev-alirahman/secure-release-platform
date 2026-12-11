@@ -8,13 +8,14 @@ export const trustNamespaces = {
 export function signaturePolicy(namespace, imageRepository, identity) {
   return {
     apiVersion: 'policies.kyverno.io/v1',
-    kind: 'NamespacedImageValidatingPolicy',
-    metadata: { name: 'release-signer-' + namespace, namespace },
+    kind: 'ImageValidatingPolicy',
+    metadata: { name: 'release-signer-' + namespace },
     spec: {
       failurePolicy: 'Fail',
       validationActions: ['Deny'],
       evaluation: { admission: { enabled: true }, background: { enabled: false } },
       matchConstraints: {
+        namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': namespace } },
         resourceRules: [{
           apiGroups: [''],
           apiVersions: ['v1'],
