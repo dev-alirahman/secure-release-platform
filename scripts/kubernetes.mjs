@@ -11,6 +11,7 @@ export function signaturePolicy(namespace, imageRepository, identity) {
     kind: 'ImageValidatingPolicy',
     metadata: { name: 'release-signer-' + namespace },
     spec: {
+      failurePolicy: 'Fail',
       validationActions: ['Deny'],
       matchConstraints: {
         namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': namespace } },
@@ -21,11 +22,7 @@ export function signaturePolicy(namespace, imageRepository, identity) {
           resources: ['pods'],
         }],
       },
-      matchImageReferences: [
-        { glob: imageRepository },
-        { glob: imageRepository + ':*' },
-        { glob: imageRepository + '@sha256:*' },
-      ],
+      matchImageReferences: [{ glob: '*' }],
       credentials: { secrets: ['release-registry'] },
       validationConfigurations: {
         mutateDigest: false,
@@ -41,7 +38,9 @@ export function signaturePolicy(namespace, imageRepository, identity) {
         },
       }],
       validations: [{
-        expression: 'images.containers.map(image, verifyImageSignatures(image, [attestors.releaseWorkflow])).all(count, count > 0)',
+        expression: 'size(images.containers) > 0 && images.containers.all(image, ' +
+          'image.startsWith(' + JSON.stringify(imageRepository + '@sha256:') + ') && ' +
+          'verifyImageSignatures(image, [attestors.releaseWorkflow]) > 0)',
         message: 'Release Evidence image requires the approved workflow signature',
       }],
     },

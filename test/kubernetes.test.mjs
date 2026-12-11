@@ -14,11 +14,10 @@ test('Kubernetes policy requires a digest and binds the image repository to one 
   const { spec } = signaturePolicy(trustNamespaces.release, repository, identity);
   assert.deepEqual(spec.validationActions, ['Deny']);
   assert.equal(spec.validationConfigurations.verifyDigest, true);
-  assert.deepEqual(spec.matchImageReferences, [
-    { glob: repository },
-    { glob: repository + ':*' },
-    { glob: repository + '@sha256:*' },
-  ]);
+  assert.equal(spec.failurePolicy, 'Fail');
+  assert.deepEqual(spec.matchImageReferences, [{ glob: '*' }]);
+  assert.ok(spec.validations[0].expression.includes('size(images.containers) > 0'));
+  assert.ok(spec.validations[0].expression.includes(repository + '@sha256:'));
   assert.equal(spec.matchConstraints.namespaceSelector.matchLabels['kubernetes.io/metadata.name'], trustNamespaces.release);
   assert.deepEqual(spec.attestors[0].cosign.keyless.identities, [{
     issuer: 'https://token.actions.githubusercontent.com',
