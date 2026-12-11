@@ -23,7 +23,7 @@ flowchart TD
     K --> L["API reports release identity and Prometheus metrics"]
 ```
 
-The release job starts only after the API tests, Gitleaks history scan, and CodeQL analysis succeed. The release evidence API reports the deployed digest, source commit, and build run. The project covers one service, one release pipeline, and the policies needed to verify it end to end.
+The release job starts only after the API tests, Gitleaks history scan, and CodeQL analysis succeed. Actions are pinned by commit SHA, the Node base image is pinned by digest, and Dependabot checks both weekly. The release evidence API reports the deployed digest, source commit, and build run. The project covers one service, one release pipeline, and the policies needed to verify it end to end.
 
 ## See it run
 

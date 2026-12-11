@@ -2,12 +2,17 @@
 set -euo pipefail
 
 publish() {
-  local tag="$1" log digest
+  local tag="$1" log digest attempt
   log=$(mktemp) || return 1
-  if ! docker push "$tag" | tee "$log" >&2; then
-    rm -f "$log"
-    return 1
-  fi
+  for attempt in 1 2 3; do
+    if docker push "$tag" | tee "$log" >&2; then break; fi
+    printf 'Registry push attempt %s failed for %s.\n' "$attempt" "$tag" >&2
+    if [[ "$attempt" == 3 ]]; then
+      rm -f "$log"
+      return 1
+    fi
+    sleep "$((attempt * 5))"
+  done
   digest=$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}).*/\1/p' "$log" | tail -n 1)
   rm -f "$log"
   if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
