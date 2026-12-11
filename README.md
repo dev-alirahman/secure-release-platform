@@ -1,68 +1,69 @@
 # Secure Release Platform
 
-The Release Evidence API helps an operator identify what is running. It reports the deployed image digest, source commit, and GitHub Actions run. The project pairs that original service with an automated release pipeline and admission tests.
+**Problem.** A Kubernetes deployment can pull an image with no proof of where it came from, what was scanned, or who approved it.  
+**What it does.** This pipeline checks, signs, and stages one container image. It promotes the same image only after a reviewer approves it and Kubernetes verifies the release evidence.  
+**Who it's for.** DevOps and platform engineers designing a release gate, and reviewers who want to reproduce one with a small API.
 
-## Verified V2 release
+[![CI](https://github.com/dev-alirahman/secure-release-platform/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dev-alirahman/secure-release-platform/actions/workflows/ci.yml)
 
-The [staging run](https://github.com/dev-alirahman/secure-release-platform/actions/runs/48894103126) and [promotion run](https://github.com/dev-alirahman/secure-release-platform/actions/runs/48894783634) tested the same image digest, `sha256:e2cc516d3cffd6bd40ddd8eac1c06e4942f4ac469e0e6131fb90becc07562b4d`.
+## Architecture
+
+```mermaid
+flowchart TD
+    A["GitHub Actions builds once"] --> B["GHCR stores the immutable digest"]
+    B --> C["Trivy scans the digest"]
+    C --> D["Attach SBOM and SLSA build provenance"]
+    D --> E["Sign image, SBOM and scan result"]
+    E --> F["Kyverno checks staging admission"]
+    F --> G["Publish signed staging evidence"]
+    G --> H["Verify evidence and request production review"]
+    H -- Approved --> I["Sign promotion for the same digest"]
+    H -- Rejected --> J["Stop promotion"]
+    I --> K["Argo CD syncs the digest through Kyverno"]
+    K --> L["API reports release identity and Prometheus metrics"]
+```
+
+The release job starts only after the API tests, Gitleaks history scan, and CodeQL analysis succeed. The release evidence API reports the deployed digest, source commit, and build run. The project covers one service, one release pipeline, and the policies needed to verify it end to end.
+
+## See it run
+
+![Replay of verified staging and promotion admission checks](docs/demo.gif)
+
+The replay uses recorded output from the [verified staging run](https://github.com/dev-alirahman/secure-release-platform/actions/runs/48894103126) and [verified promotion run](https://github.com/dev-alirahman/secure-release-platform/actions/runs/48894783634). These runs demonstrate the original Cosign and Kyverno checks. The current workflow adds CodeQL, Gitleaks, GitHub build provenance, environment review, and the Argo CD integration test.
 
 | Check | Observed result |
 | --- | --- |
-| Staging image signed by the CI workflow but missing the signed SBOM | Kyverno denied admission and reported the missing CycloneDX SBOM. |
-| Staging image with the expected signature, SBOM, and scan attestations | Kyverno admitted the image. The API returned the exact release metadata before CI signed the staging record. |
-| Staged digest before the promotion decision | Kyverno explicitly denied admission and reported the missing promotion attestation. |
-| Same digest after the signed promotion decision | Kyverno admitted the image into the production-like lab namespace. The running API returned the expected digest, commit, and build run URL. |
+| Unsigned image or a signer outside the trust policy | Kyverno denied admission. |
+| Correctly signed image missing its signed CycloneDX SBOM | Kyverno denied admission and reported the missing evidence. |
+| Staged digest with all required evidence | Kyverno admitted it and the API reported the expected release metadata. |
+| Same digest before and after promotion approval | Kyverno denied admission before approval and admitted the same digest after the signed promotion. |
 
-## Verified baseline release
+The [baseline run](https://github.com/dev-alirahman/secure-release-platform/actions/runs/48888850713) demonstrates the original signer checks. An [earlier failed run](https://github.com/dev-alirahman/secure-release-platform/actions/runs/48885240406) shows the Trivy gate blocking a vulnerable candidate.
 
-[GitHub Actions run #6](https://github.com/dev-alirahman/secure-release-platform/actions/runs/48888850713) built, scanned, published, and signed the API image. The workflow produced a CycloneDX SBOM and verified the exact GitHub Actions signing identity.
+## Reproduce it yourself
 
-| Admission test | Observed result |
+1. [Fork this repository](https://github.com/dev-alirahman/secure-release-platform/fork) publicly with the `main` branch. Visit **Actions** in your fork and enable workflows. For local checks, install Node.js 24 and Git, then run `node --test` and `node scripts/render-policies.mjs --check` from the repository root. Docker is optional for a local `docker build -t release-evidence:local .`.
+2. Open **Settings → Actions → General** and allow the actions used here. The jobs request explicit permissions. They use the automatically issued `GITHUB_TOKEN` for GitHub and GHCR, and GitHub OIDC for keyless signing. No repository secrets are required. If a package named after your fork already exists, open its **Package settings → Manage Actions access** and grant your fork write access.
+3. Open **Settings → Environments**, create `production`, enable **Required reviewers**, choose a reviewer, and limit deployment branches to `main`. Disable administrator bypass if available. A solo fork can choose its owner and allow self-review for the lab. For separation of duties, choose a second maintainer and enable **Prevent self-review**. The workflow also checks GitHub's review history before signing.
+4. From **Actions → CI → Run workflow**, run `main`. Watch **Build evidence and verify staging**. Download `release-evidence` for the scan, SBOM, admission failures, and deployed API response. The `staged-release` artifact records the digest automatically.
+5. Open the new **Promote a staged release** run. Review its preflight summary, then use **Review deployments**, select `production`, and approve or reject. If an automatic run is unavailable, dispatch **Promote a staged release** on `main` with the successful CI run ID from its URL. The preflight finds the existing digest. Allow up to 24 hours from the scan for approval, then start a fresh CI run.
+6. After approval, download `promotion-evidence` and compare `deployed-release.json` with `gitops-release.json`. They should give the same digest, revision, and CI run. Check `environment-reviews.json`, `verified-provenance.json`, `argocd-application.yaml`, and `gitops-metrics.prom` for the approval, provenance, sync, and metrics evidence.
+
+The historical Actions artifacts have a limited retention window. Run the current workflows to generate your own copies.
+
+## Review the implementation
+
+| Area | What to open |
 | --- | --- |
-| Image without a signature | Rejected by Kyverno. |
-| Valid signature with a different workflow configured as trusted | Rejected by Kyverno. |
-| Image signed by the trusted workflow | Admitted. The running API returned the expected commit, image digest, and run URL. |
+| Admission | Rendered policies for [staging](docs/policies/staging.json) and [production](docs/policies/production.json), with [policy notes](docs/policies/README.md) |
+| Persistent Kubernetes cluster | [Argo CD deployment, monitoring, and rollback guide](docs/gitops.md) |
+| Failure handling | [Signing outages, vulnerability exceptions, and identity rotation](docs/operations.md) |
+| CI and updates | [CI workflow](.github/workflows/ci.yml), [promotion workflow](.github/workflows/promote.yml), and [Dependabot](.github/dependabot.yml) |
 
-[Run #1](https://github.com/dev-alirahman/secure-release-platform/actions/runs/48885240406) shows the vulnerability gate blocking the first candidate. The runtime image was hardened by applying Alpine updates and removing unused package managers before retrying with the same gate.
-
-## Run the service tests
-
-Use Node.js 24. The service has no external JavaScript dependencies.
-
-```sh
-node --test
-```
-
-## API
-
-| Route | Response |
+| API route | Purpose |
 | --- | --- |
-| `GET /healthz` | Readiness response for probes. |
-| `GET /v1/release` | Full Git revision, immutable GHCR image reference, and build run URL supplied with the deployment. |
+| `GET /healthz` | Kubernetes readiness check. |
+| `GET /v1/release` | Full source commit, immutable GHCR reference, and build run URL. |
+| `GET /metrics` | Prometheus HTTP request counter without per-user or per-path labels. |
 
-The service starts only when the release metadata is valid. The pipeline supplies the metadata to the deployment. The endpoint reports that deployment configuration. Signature and signer verification run independently in the admission policy.
-
-## Release flow
-
-1. Pull requests run the API tests and build the container using a read-only workflow token.
-2. A run on `main` builds once and pushes a private candidate to GHCR. Trivy scans the image at the registry digest and blocks signing on fixable HIGH and CRITICAL findings.
-3. Cosign signs the exact scanned digest and attaches a signed CycloneDX SBOM and scan result. The scan attestation records the original release, scan time, policy, verdict, and report checksum.
-4. CI installs Kyverno in a disposable kind cluster. Staging requires the CI signature, a signed SBOM, and a scan that passed the expected policy within the last 24 hours. CI attaches a signed staging record after the running API returns the expected release metadata.
-5. The owner dispatches **Promote a staged release** and enters the `sha256:...` digest from the successful staging log. The workflow verifies the signature and all staging evidence, then records the owner decision in a separate attestation. Production admission requires that attestation from the promotion workflow. The promoted workload uses the original digest.
-
-Promotion uses an owner-triggered decision in this solo lab. A repeat run validates and reuses a matching existing promotion. Each run uses an isolated cluster.
-
-## Evidence to review
-
-Download `release-evidence` from the CI run for the report, SBOM, signed predicate inputs, admission denials, and staging API response. Download `promotion-evidence` from the promotion run for the verified inputs, owner decision, and production API response.
-
-## Design trade-offs
-
-| Decision | Rationale |
-| --- | --- |
-| Keep the API read-only | Triaging a deployment requires identity and provenance data. The API has no registry or cluster credentials. |
-| Deploy by digest and match a precise OIDC identity | A mutable tag can change, and a valid signature from another workflow should not grant admission. |
-| Use a fresh cluster per run | It gives the admission tests a reproducible trust boundary and isolates package credentials from long-lived clusters. |
-| Generate an unsigned fixture with a distinct digest | This ensures the rejected image cannot accidentally share the signed image's signature. |
-
-The project contains an original API, workflows, Kubernetes resource generator, and tests. It uses Node.js, Docker, GitHub Actions, Trivy, Cosign, kind, and Kyverno as dependencies.
+The included CI cluster is disposable. The Argo CD guide covers a separate, persistent cluster you administer. This repository uses the MIT license.

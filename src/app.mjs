@@ -27,9 +27,17 @@ function json(response, status, body, headers = {}) {
 }
 
 export function createReleaseHandler(release) {
+  let requestCount = 0;
   return (request, response) => {
     const path = request.url.split('?', 1)[0];
-    if (path !== '/healthz' && path !== '/v1/release') {
+    if (request.method === 'GET' && path === '/metrics') {
+      response.writeHead(200, { 'Content-Type': 'text/plain; version=0.0.4; charset=utf-8', 'Cache-Control': 'no-store' });
+      return response.end('# HELP release_evidence_http_requests_total HTTP requests excluding scrapes.\n' +
+        '# TYPE release_evidence_http_requests_total counter\n' +
+        `release_evidence_http_requests_total ${requestCount}\n`);
+    }
+    requestCount += 1;
+    if (path !== '/healthz' && path !== '/v1/release' && path !== '/metrics') {
       return json(response, 404, { error: 'not found' });
     }
     if (request.method !== 'GET') {

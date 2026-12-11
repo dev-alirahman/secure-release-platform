@@ -30,15 +30,19 @@ test('release HTTP handler returns metadata and rejects unsupported requests', (
     const result = {};
     handle({ method, url }, {
       writeHead(status, headers) { Object.assign(result, { status, headers }); },
-      end(body) { result.body = JSON.parse(body); },
+      end(body) { result.body = body; },
     });
     return result;
   }
 
-  assert.deepEqual(request('GET', '/v1/release').body, release);
+  assert.deepEqual(JSON.parse(request('GET', '/v1/release').body), release);
   assert.equal(request('GET', '/healthz').status, 200);
   assert.equal(request('GET', '/other').status, 404);
   assert.equal(request('POST', '/v1/release').status, 405);
+  const metrics = request('GET', '/metrics');
+  assert.match(metrics.headers['Content-Type'], /^text\/plain; version=0.0.4/);
+  assert.match(metrics.body, /^release_evidence_http_requests_total 4$/m);
+  assert.match(request('GET', '/metrics').body, /^release_evidence_http_requests_total 4$/m);
 });
 
 test('the HTTP API serves health and deployment metadata, and rejects unknown operations', async (t) => {

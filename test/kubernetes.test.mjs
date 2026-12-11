@@ -20,6 +20,8 @@ test('Kubernetes policy requires a digest and binds the image repository to one 
   assert.equal(spec.webhookConfiguration.timeoutSeconds, 30);
   assert.deepEqual(spec.matchImageReferences, [{ expression: 'true' }]);
   assert.ok(spec.validations[0].expression.includes('size(images.containers) > 0'));
+  assert.ok(spec.validations[0].expression.includes('object.spec.initContainers'));
+  assert.ok(spec.matchConstraints.resourceRules[0].resources.includes('pods/ephemeralcontainers'));
   assert.ok(spec.validations[0].expression.includes(repository + '@sha256:'));
   assert.equal(spec.evaluation.admission.enabled, true);
   assert.deepEqual(spec.attestors[0].cosign.keyless.identities, [{
@@ -38,7 +40,10 @@ test('Kubernetes production policy requires evidence from the separate promotion
   assert.equal(spec.attestors[1].cosign.keyless.identities[0].subject, promotionIdentity);
   assert.deepEqual(spec.attestations.map((entry) => entry.name), ['sbom', 'scan', 'promotion']);
   assert.ok(spec.validations[3].expression.includes('attestors.promotionWorkflow'));
-  assert.ok(spec.validations[3].expression.includes('explicit-policy-denial-v1'));
+  assert.ok(spec.validations[3].expression.includes('github-environment-review-v1'));
+  assert.ok(spec.validations[3].expression.includes('predicate.reviewer'));
+  assert.ok(spec.validations[3].expression.includes('evidence_verified_at'));
+  assert.ok(!spec.validations[2].expression.includes('duration("24h")'));
 });
 
 test('Kubernetes release pod uses an immutable image and restricts runtime privileges', () => {

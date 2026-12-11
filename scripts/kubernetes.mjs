@@ -1,5 +1,5 @@
 import { readRelease } from '../src/app.mjs';
-import { predicateTypes, scanPolicy } from './evidence.mjs';
+import { predicateTypes, promotionGate, scanPolicy } from './evidence.mjs';
 
 export const trustNamespaces = {
   release: 'release-evidence',
@@ -15,13 +15,16 @@ function workflowAttestor(name, subject) {
 }
 
 export function signaturePolicy(namespace, imageRepository, identity, promotionIdentity) {
+  const production = namespace === trustNamespaces.production;
   const attestors = [workflowAttestor('releaseWorkflow', identity)];
   const attestations = [
     { name: 'sbom', intoto: { type: predicateTypes.sbom } },
     { name: 'scan', intoto: { type: predicateTypes.scan } },
   ];
   const validations = [{
-    expression: 'object.spec.containers.all(container, container.image.startsWith(' +
+    expression: '(!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) && ' +
+      '(!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0) && ' +
+      'object.spec.containers.all(container, container.image.startsWith(' +
       JSON.stringify(imageRepository + '@sha256:') + ')) && ' +
       'size(images.containers) > 0 && images.containers.all(image, ' +
       'verifyImageSignatures(image, [attestors.releaseWorkflow]) > 0)',
@@ -35,18 +38,26 @@ export function signaturePolicy(namespace, imageRepository, identity, promotionI
       '[attestors.releaseWorkflow]) > 0 && ' +
       'extractPayload(image, attestations.scan).predicate.verdict == "pass" && ' +
       'extractPayload(image, attestations.scan).predicate.policy == ' + JSON.stringify(scanPolicy) + ' && ' +
-      'timestamp(extractPayload(image, attestations.scan).predicate.scanned_at) <= time.now() && ' +
-      'time.now() - timestamp(extractPayload(image, attestations.scan).predicate.scanned_at) < duration("24h"))',
-    message: 'Release Evidence image requires a fresh passing scan attestation',
+      'timestamp(extractPayload(image, attestations.scan).predicate.scanned_at) <= time.now()' +
+      (production ? ')' :
+        ' && time.now() - timestamp(extractPayload(image, attestations.scan).predicate.scanned_at) < duration("24h"))'),
+    message: production ? 'Release Evidence image requires a passing scan attestation' :
+      'Release Evidence image requires a fresh passing scan attestation',
   }];
-  if (namespace === trustNamespaces.production) {
+  if (production) {
     if (!promotionIdentity) throw new Error('Production requires a dedicated promotion signer.');
     attestors.push(workflowAttestor('promotionWorkflow', promotionIdentity));
     attestations.push({ name: 'promotion', intoto: { type: predicateTypes.promotion } });
     validations.push({
       expression: 'images.containers.all(image, verifyAttestationSignatures(image, attestations.promotion, ' +
         '[attestors.promotionWorkflow]) > 0 && extractPayload(image, attestations.promotion).predicate.decision == "approved" && ' +
-        'extractPayload(image, attestations.promotion).predicate.gate == "explicit-policy-denial-v1")',
+        'extractPayload(image, attestations.promotion).predicate.gate == ' + JSON.stringify(promotionGate) + ' && ' +
+        'size(extractPayload(image, attestations.promotion).predicate.reviewer) > 0 && ' +
+        'timestamp(extractPayload(image, attestations.promotion).predicate.evidence_verified_at) <= time.now() && ' +
+        'timestamp(extractPayload(image, attestations.promotion).predicate.evidence_verified_at) >= ' +
+          'timestamp(extractPayload(image, attestations.scan).predicate.scanned_at) && ' +
+        'timestamp(extractPayload(image, attestations.promotion).predicate.evidence_verified_at) - ' +
+          'timestamp(extractPayload(image, attestations.scan).predicate.scanned_at) < duration("24h"))',
       message: 'Release Evidence image requires an approved promotion attestation',
     });
   }
@@ -66,7 +77,7 @@ export function signaturePolicy(namespace, imageRepository, identity, promotionI
           apiGroups: [''],
           apiVersions: ['v1'],
           operations: ['CREATE', 'UPDATE'],
-          resources: ['pods'],
+          resources: ['pods', 'pods/ephemeralcontainers'],
         }],
       },
       matchImageReferences: [{ expression: 'true' }],

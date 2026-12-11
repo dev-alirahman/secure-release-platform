@@ -25,6 +25,7 @@ if [[ "$1" == candidate ]]; then
   unset GHCR_TOKEN
   candidate=$(publish "$IMAGE_TAG")
   printf 'digest_ref=%s\n' "$candidate" >> "$GITHUB_OUTPUT"
+  printf 'digest=%s\n' "${candidate##*@}" >> "$GITHUB_OUTPUT"
   exit 0
 fi
 

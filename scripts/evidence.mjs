@@ -12,6 +12,7 @@ export const predicateTypes = {
 
 export const scanPolicy = 'trivy-fixable-high-critical-v1';
 export const scanMaxAgeMs = 24 * 60 * 60 * 1000;
+export const promotionGate = 'github-environment-review-v1';
 
 export function scanEvidence(reportBytes, release, scannedAt = new Date()) {
   const report = JSON.parse(reportBytes);
@@ -70,6 +71,33 @@ export function verifyPromotionInputs(scan, staging, image, now = Date.now()) {
   return release;
 }
 
+export function readStagingHandoff(run, handoff, repository, runId) {
+  const release = readRelease({
+    RELEASE_REVISION: handoff.revision,
+    RELEASE_IMAGE: handoff.image,
+    RELEASE_RUN_URL: handoff.run_url,
+  });
+  if (String(run.id) !== runId || run.conclusion !== 'success' || run.head_branch !== 'main' ||
+      run.head_repository !== repository || !['push', 'workflow_dispatch'].includes(run.event) ||
+      run.path?.replace(/@refs\/heads\/main$/, '') !== '.github/workflows/ci.yml' ||
+      run.head_sha !== release.revision || release.run_url !== `https://github.com/${repository}/actions/runs/${runId}` ||
+      !release.image.startsWith(`ghcr.io/${repository.toLowerCase()}@sha256:`)) {
+    throw new Error('The handoff must identify the same successful main-branch CI run, repository, commit, and image.');
+  }
+  return release.image.split('@')[1];
+}
+
+export function productionReviewer(reviews) {
+  const approval = reviews.find(({ state, reviewer, environments }) =>
+    state.toLowerCase() === 'approved' && /^[a-z0-9-]+$/i.test(reviewer) && environments.includes('production'));
+  if (!approval) throw new Error('A recorded GitHub production environment review is required.');
+  return approval.reviewer;
+}
+
+function readJson(path) {
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
+
 if (import.meta.main) {
   const [operation, name] = process.argv.slice(2);
   if (operation === 'type') {
@@ -84,20 +112,36 @@ if (import.meta.main) {
       throw new Error('The running staging API reported a different release.');
     }
     console.log(JSON.stringify({ release, result: 'passed' }, null, 2));
-  } else if (operation === 'promotion') {
+  } else if (operation === 'staging-handoff') {
+    console.log(readStagingHandoff(readJson('evidence/staging-run.json'),
+      readJson('evidence/handoff/deployed-release.json'), process.env.GITHUB_REPOSITORY, process.env.STAGING_RUN_ID));
+  } else if (operation === 'environment-approval') {
+    console.log('Production environment review recorded by ' + productionReviewer(readJson('evidence/environment-reviews.json')));
+  } else if (operation === 'verify-release') {
     const image = process.env.PROMOTE_IMAGE;
     const sbom = readVerifiedPredicate(readFileSync('evidence/verified-sbom.json', 'utf8'), predicateTypes.sbom, image);
     if (sbom.bomFormat !== 'CycloneDX') throw new Error('The verified SBOM must use CycloneDX.');
     const scan = readVerifiedPredicate(readFileSync('evidence/verified-scan.json', 'utf8'), predicateTypes.scan, image);
     const staging = readVerifiedPredicate(readFileSync('evidence/verified-staging.json', 'utf8'), predicateTypes.staging, image);
     const release = verifyPromotionInputs(scan, staging, image);
-    console.log(JSON.stringify({ release, decision: 'approved', gate: 'explicit-policy-denial-v1', actor: process.env.GITHUB_ACTOR,
-      promotion_run: process.env.PROMOTION_RUN_URL }, null, 2));
+    console.log(JSON.stringify(release, null, 2));
+  } else if (operation === 'promotion') {
+    const release = readJson('evidence/verified-release.json');
+    const reviewer = productionReviewer(readJson('evidence/environment-reviews.json'));
+    console.log(JSON.stringify({
+      release,
+      decision: 'approved',
+      gate: promotionGate,
+      reviewer,
+      evidence_verified_at: new Date().toISOString(),
+      requested_by: process.env.GITHUB_ACTOR,
+      promotion_run: process.env.PROMOTION_RUN_URL,
+    }, null, 2));
   } else if (operation === 'existing-promotion') {
     const record = JSON.parse(readFileSync('evidence/promotion-predicate.json'));
     const prior = readVerifiedPredicate(readFileSync('evidence/existing-promotion.json', 'utf8'),
       predicateTypes.promotion, record.release.image);
-    if (prior.decision !== 'approved' || prior.gate !== record.gate || prior.release?.image !== record.release.image ||
+    if (prior.decision !== 'approved' || prior.gate !== record.gate || !prior.reviewer || prior.release?.image !== record.release.image ||
         prior.release?.revision !== record.release.revision || prior.release?.run_url !== record.release.run_url) {
       throw new Error('Existing promotion does not match the verified release.');
     }

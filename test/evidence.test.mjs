@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { predicateTypes, readVerifiedPredicate, scanEvidence, scanMaxAgeMs, verifyPromotionInputs } from '../scripts/evidence.mjs';
+import {
+  predicateTypes, productionReviewer, readStagingHandoff, readVerifiedPredicate, scanEvidence, scanMaxAgeMs,
+  verifyPromotionInputs,
+} from '../scripts/evidence.mjs';
 
 const digest = 'b'.repeat(64);
 const release = {
@@ -40,4 +43,24 @@ test('promotion requires a fresh scan and staging for the same release', () => {
   assert.throws(() => verifyPromotionInputs(scan, staging, release.image, scanTime.getTime() - 1), /fresh passing scan/);
   assert.throws(() => verifyPromotionInputs(scan, { ...staging, release: { ...release, revision: 'd'.repeat(40) } },
     release.image, scanTime.getTime() + 1), /same image and source release/);
+});
+
+test('staging handoff requires successful main-branch CI from this repository', () => {
+  const run = {
+    id: 42, path: '.github/workflows/ci.yml', event: 'push', conclusion: 'success',
+    head_branch: 'main', head_sha: release.revision, head_repository: 'example/release',
+  };
+  assert.equal(readStagingHandoff(run, release, 'example/release', '42'), 'sha256:' + digest);
+  for (const update of [{ event: 'pull_request' }, { head_repository: 'example/fork' }, { head_branch: 'feature' },
+    { conclusion: 'failure' }, { head_sha: 'c'.repeat(40) }, { path: '.github/workflows/other.yml' }]) {
+    assert.throws(() => readStagingHandoff({ ...run, ...update }, release, 'example/release', '42'), /same successful/);
+  }
+});
+
+test('promotion must have a recorded reviewer for the production environment', () => {
+  const review = { state: 'approved', reviewer: 'reviewer-1', environments: ['production'] };
+  assert.equal(productionReviewer([review]), 'reviewer-1');
+  assert.throws(() => productionReviewer([]), /production environment review/);
+  assert.throws(() => productionReviewer([{ ...review, environments: ['staging'] }]), /production environment review/);
+  assert.throws(() => productionReviewer([{ ...review, state: 'rejected' }]), /production environment review/);
 });

@@ -1,0 +1,130 @@
+{
+  "apiVersion": "policies.kyverno.io/v1",
+  "kind": "ImageValidatingPolicy",
+  "metadata": {
+    "name": "release-signer-release-evidence-production"
+  },
+  "spec": {
+    "failurePolicy": "Fail",
+    "webhookConfiguration": {
+      "timeoutSeconds": 30
+    },
+    "validationActions": [
+      "Deny"
+    ],
+    "evaluation": {
+      "admission": {
+        "enabled": true
+      },
+      "background": {
+        "enabled": false
+      }
+    },
+    "matchConstraints": {
+      "namespaceSelector": {
+        "matchLabels": {
+          "kubernetes.io/metadata.name": "release-evidence-production"
+        }
+      },
+      "resourceRules": [
+        {
+          "apiGroups": [
+            ""
+          ],
+          "apiVersions": [
+            "v1"
+          ],
+          "operations": [
+            "CREATE",
+            "UPDATE"
+          ],
+          "resources": [
+            "pods",
+            "pods/ephemeralcontainers"
+          ]
+        }
+      ]
+    },
+    "matchImageReferences": [
+      {
+        "expression": "true"
+      }
+    ],
+    "credentials": {
+      "secrets": [
+        "release-registry"
+      ]
+    },
+    "validationConfigurations": {
+      "mutateDigest": false,
+      "required": true,
+      "verifyDigest": true
+    },
+    "attestors": [
+      {
+        "name": "releaseWorkflow",
+        "cosign": {
+          "keyless": {
+            "identities": [
+              {
+                "issuer": "https://token.actions.githubusercontent.com",
+                "subject": "https://github.com/dev-alirahman/secure-release-platform/.github/workflows/ci.yml@refs/heads/main"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "name": "promotionWorkflow",
+        "cosign": {
+          "keyless": {
+            "identities": [
+              {
+                "issuer": "https://token.actions.githubusercontent.com",
+                "subject": "https://github.com/dev-alirahman/secure-release-platform/.github/workflows/promote.yml@refs/heads/main"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "attestations": [
+      {
+        "name": "sbom",
+        "intoto": {
+          "type": "https://cyclonedx.org/bom"
+        }
+      },
+      {
+        "name": "scan",
+        "intoto": {
+          "type": "https://github.com/dev-alirahman/secure-release-platform/attestations/scan/v1"
+        }
+      },
+      {
+        "name": "promotion",
+        "intoto": {
+          "type": "https://github.com/dev-alirahman/secure-release-platform/attestations/promotion/v1"
+        }
+      }
+    ],
+    "validations": [
+      {
+        "expression": "(!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) && (!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0) && object.spec.containers.all(container, container.image.startsWith(\"ghcr.io/dev-alirahman/secure-release-platform@sha256:\")) && size(images.containers) > 0 && images.containers.all(image, verifyImageSignatures(image, [attestors.releaseWorkflow]) > 0)",
+        "message": "Release Evidence image requires the approved workflow signature"
+      },
+      {
+        "expression": "images.containers.all(image, verifyAttestationSignatures(image, attestations.sbom, [attestors.releaseWorkflow]) > 0 && extractPayload(image, attestations.sbom).predicate.bomFormat == \"CycloneDX\")",
+        "message": "Release Evidence image requires a signed CycloneDX SBOM"
+      },
+      {
+        "expression": "images.containers.all(image, verifyAttestationSignatures(image, attestations.scan, [attestors.releaseWorkflow]) > 0 && extractPayload(image, attestations.scan).predicate.verdict == \"pass\" && extractPayload(image, attestations.scan).predicate.policy == \"trivy-fixable-high-critical-v1\" && timestamp(extractPayload(image, attestations.scan).predicate.scanned_at) <= time.now())",
+        "message": "Release Evidence image requires a passing scan attestation"
+      },
+      {
+        "expression": "images.containers.all(image, verifyAttestationSignatures(image, attestations.promotion, [attestors.promotionWorkflow]) > 0 && extractPayload(image, attestations.promotion).predicate.decision == \"approved\" && extractPayload(image, attestations.promotion).predicate.gate == \"github-environment-review-v1\" && size(extractPayload(image, attestations.promotion).predicate.reviewer) > 0 && timestamp(extractPayload(image, attestations.promotion).predicate.evidence_verified_at) <= time.now() && timestamp(extractPayload(image, attestations.promotion).predicate.evidence_verified_at) >= timestamp(extractPayload(image, attestations.scan).predicate.scanned_at) && timestamp(extractPayload(image, attestations.promotion).predicate.evidence_verified_at) - timestamp(extractPayload(image, attestations.scan).predicate.scanned_at) < duration(\"24h\"))",
+        "message": "Release Evidence image requires an approved promotion attestation"
+      }
+    ]
+  }
+}

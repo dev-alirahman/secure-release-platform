@@ -1,0 +1,43 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: release-evidence
+  namespace: release-evidence-production
+  labels:
+    app.kubernetes.io/name: release-evidence
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: release-evidence
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: release-evidence
+  namespace: release-evidence-production
+  labels:
+    app.kubernetes.io/name: release-evidence
+spec:
+  groups:
+    - name: release-evidence
+      rules:
+        - alert: ReleaseEvidenceUnavailable
+          expr: |
+            absent(up{namespace="release-evidence-production",service="release-evidence"})
+            or min(up{namespace="release-evidence-production",service="release-evidence"}) == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Release Evidence API is missing or failing Prometheus scrapes
+        - alert: ReleaseEvidenceGitOpsOutOfSync
+          expr: argocd_app_info{name="release-evidence",sync_status=~"OutOfSync|Unknown"} == 1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Argo CD is unable to reconcile the Release Evidence API
