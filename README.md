@@ -2,7 +2,7 @@
 
 The Release Evidence API helps an operator identify what is running. It reports the deployed image digest, source commit, and GitHub Actions run. The project pairs that original service with an automated release pipeline and admission tests.
 
-## Verified release
+## Verified baseline release
 
 [GitHub Actions run #6](https://github.com/dev-alirahman/secure-release-platform/actions/runs/48888850713) built, scanned, published, and signed the API image. The workflow produced a CycloneDX SBOM and verified the exact GitHub Actions signing identity.
 
@@ -34,14 +34,16 @@ The service starts only when the release metadata is valid. The pipeline supplie
 ## Release flow
 
 1. Pull requests run the API tests and build the container using a read-only workflow token.
-2. A run on `main` builds an image and gates publication on fixable HIGH and CRITICAL Trivy findings. The release job generates a CycloneDX SBOM.
-3. The workflow pushes the scanned image to GHCR and signs the returned digest with Cosign using GitHub Actions OIDC. It verifies the signature against the exact workflow on `main`.
-4. The job creates a disposable kind cluster and installs Kyverno. The policy restricts the test namespaces to digest-pinned images from this project's GHCR repository.
-5. The admission checks reject an unsigned image and reject the valid signature in a namespace that trusts a different workflow. The approved image starts in the release namespace and reports the digest that the workflow verified.
+2. A run on `main` builds once and pushes a private candidate to GHCR. Trivy scans the image at the registry digest and blocks signing on fixable HIGH and CRITICAL findings.
+3. Cosign signs the exact scanned digest and attaches a signed CycloneDX SBOM and scan result. The scan attestation records the original release, scan time, policy, verdict, and report checksum.
+4. CI installs Kyverno in a disposable kind cluster. Staging requires the CI signature, a signed SBOM, and a scan that passed the expected policy within the last 24 hours. CI attaches a signed staging record after the running API returns the expected release metadata.
+5. The owner dispatches **Promote a staged release** and enters the `sha256:...` digest from the successful staging log. The workflow verifies the signature and all staging evidence, then records the owner decision in a separate attestation. Production admission requires that attestation from the promotion workflow. The promoted workload uses the original digest.
+
+Promotion uses an owner-triggered decision in this solo lab. A repeat run validates and reuses a matching existing promotion. Each run uses an isolated cluster.
 
 ## Evidence to review
 
-Download the `release-evidence` artifact on the workflow run. It contains the Trivy report, CycloneDX SBOM, Cosign verification record, admission denials, and the running service's response when each applicable step succeeds.
+Download `release-evidence` from the CI run for the report, SBOM, signed predicate inputs, admission denials, and staging API response. Download `promotion-evidence` from the promotion run for the verified inputs, owner decision, and production API response.
 
 ## Design trade-offs
 

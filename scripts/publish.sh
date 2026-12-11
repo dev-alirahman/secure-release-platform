@@ -17,16 +17,25 @@ publish() {
   printf '%s@%s' "$IMAGE_REPO" "$digest"
 }
 
-config=$(mktemp -d)
-printf 'DOCKER_CONFIG=%s\n' "$config" >> "$GITHUB_ENV"
-export DOCKER_CONFIG="$config"
-printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-unset GHCR_TOKEN
+if [[ "$1" == candidate ]]; then
+  config=$(mktemp -d)
+  printf 'DOCKER_CONFIG=%s\n' "$config" >> "$GITHUB_ENV"
+  export DOCKER_CONFIG="$config"
+  printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+  unset GHCR_TOKEN
+  candidate=$(publish "$IMAGE_TAG")
+  printf 'digest_ref=%s\n' "$candidate" >> "$GITHUB_OUTPUT"
+  exit 0
+fi
 
-approved=$(publish "$IMAGE_TAG")
+[[ "$1" == evidence ]]
+approved="$RELEASE_IMAGE"
 identity="$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF"
 
+node scripts/evidence.mjs scan > evidence/scan-predicate.json
 cosign sign --yes "$approved"
+cosign attest --yes --type cyclonedx --predicate evidence/sbom.cdx.json "$approved"
+cosign attest --yes --type "$(node scripts/evidence.mjs type scan)" --predicate evidence/scan-predicate.json "$approved"
 cosign verify --certificate-identity "$identity" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   "$approved" > evidence/signature-verification.json
@@ -38,4 +47,14 @@ printf 'FROM %s\nLABEL dev.release-evidence.fixture=unsigned\n' "$IMAGE_TAG" |
 unsigned=$(publish "$unsigned_tag")
 [[ "$approved" != "$unsigned" ]]
 
-printf 'approved=%s\nunsigned=%s\n' "$approved" "$unsigned" >> "$GITHUB_OUTPUT"
+signed_only_tag="$IMAGE_REPO:signed-only-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+printf 'FROM %s\nLABEL dev.release-evidence.fixture=signed-only\n' "$IMAGE_TAG" |
+  docker build --tag "$signed_only_tag" --file - .
+signed_only=$(publish "$signed_only_tag")
+[[ "$approved" != "$signed_only" && "$unsigned" != "$signed_only" ]]
+cosign sign --yes "$signed_only"
+cosign verify --certificate-identity "$identity" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  "$signed_only" > evidence/signed-only-verification.json
+
+printf 'unsigned=%s\nsigned_only=%s\n' "$unsigned" "$signed_only" >> "$GITHUB_OUTPUT"

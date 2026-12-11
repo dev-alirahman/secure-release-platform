@@ -25,6 +25,18 @@ test('Kubernetes policy requires a digest and binds the image repository to one 
     issuer: 'https://token.actions.githubusercontent.com',
     subject: identity,
   }]);
+  assert.deepEqual(spec.attestations.map((entry) => entry.name), ['sbom', 'scan']);
+  assert.ok(spec.validations[2].expression.includes('duration("24h")'));
+});
+
+test('Kubernetes production policy requires evidence from the separate promotion workflow', () => {
+  const buildIdentity = 'https://github.com/example/release/.github/workflows/ci.yml@refs/heads/main';
+  const promotionIdentity = 'https://github.com/example/release/.github/workflows/promote.yml@refs/heads/main';
+  assert.throws(() => signaturePolicy(trustNamespaces.production, repository, buildIdentity), /dedicated promotion signer/);
+  const { spec } = signaturePolicy(trustNamespaces.production, repository, buildIdentity, promotionIdentity);
+  assert.equal(spec.attestors[1].cosign.keyless.identities[0].subject, promotionIdentity);
+  assert.deepEqual(spec.attestations.map((entry) => entry.name), ['sbom', 'scan', 'promotion']);
+  assert.ok(spec.validations[3].expression.includes('attestors.promotionWorkflow'));
 });
 
 test('Kubernetes release pod uses an immutable image and restricts runtime privileges', () => {

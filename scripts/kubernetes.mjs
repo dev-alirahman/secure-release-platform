@@ -1,11 +1,55 @@
 import { readRelease } from '../src/app.mjs';
+import { predicateTypes, scanPolicy } from './evidence.mjs';
 
 export const trustNamespaces = {
   release: 'release-evidence',
   differentSigner: 'release-evidence-other-signer',
+  production: 'release-evidence-production',
 };
 
-export function signaturePolicy(namespace, imageRepository, identity) {
+function workflowAttestor(name, subject) {
+  return {
+    name,
+    cosign: { keyless: { identities: [{ issuer: 'https://token.actions.githubusercontent.com', subject }] } },
+  };
+}
+
+export function signaturePolicy(namespace, imageRepository, identity, promotionIdentity) {
+  const attestors = [workflowAttestor('releaseWorkflow', identity)];
+  const attestations = [
+    { name: 'sbom', intoto: { type: predicateTypes.sbom } },
+    { name: 'scan', intoto: { type: predicateTypes.scan } },
+  ];
+  const validations = [{
+    expression: 'object.spec.containers.all(container, container.image.startsWith(' +
+      JSON.stringify(imageRepository + '@sha256:') + ')) && ' +
+      'size(images.containers) > 0 && images.containers.all(image, ' +
+      'verifyImageSignatures(image, [attestors.releaseWorkflow]) > 0)',
+    message: 'Release Evidence image requires the approved workflow signature',
+  }, {
+    expression: 'images.containers.all(image, verifyAttestationSignatures(image, attestations.sbom, ' +
+      '[attestors.releaseWorkflow]) > 0 && extractPayload(image, attestations.sbom).predicate.bomFormat == "CycloneDX")',
+    message: 'Release Evidence image requires a signed CycloneDX SBOM',
+  }, {
+    expression: 'images.containers.all(image, verifyAttestationSignatures(image, attestations.scan, ' +
+      '[attestors.releaseWorkflow]) > 0 && ' +
+      'extractPayload(image, attestations.scan).predicate.verdict == "pass" && ' +
+      'extractPayload(image, attestations.scan).predicate.policy == ' + JSON.stringify(scanPolicy) + ' && ' +
+      'timestamp(extractPayload(image, attestations.scan).predicate.scanned_at) <= time.now() && ' +
+      'time.now() - timestamp(extractPayload(image, attestations.scan).predicate.scanned_at) < duration("24h"))',
+    message: 'Release Evidence image requires a fresh passing scan attestation',
+  }];
+  if (namespace === trustNamespaces.production) {
+    if (!promotionIdentity) throw new Error('Production requires a dedicated promotion signer.');
+    attestors.push(workflowAttestor('promotionWorkflow', promotionIdentity));
+    attestations.push({ name: 'promotion', intoto: { type: predicateTypes.promotion } });
+    validations.push({
+      expression: 'images.containers.all(image, verifyAttestationSignatures(image, attestations.promotion, ' +
+        '[attestors.promotionWorkflow]) > 0 && extractPayload(image, attestations.promotion).predicate.decision == "approved")',
+      message: 'Release Evidence image requires an approved promotion attestation',
+    });
+  }
+
   return {
     apiVersion: 'policies.kyverno.io/v1',
     kind: 'ImageValidatingPolicy',
@@ -30,21 +74,9 @@ export function signaturePolicy(namespace, imageRepository, identity) {
         required: true,
         verifyDigest: true,
       },
-      attestors: [{
-        name: 'releaseWorkflow',
-        cosign: {
-          keyless: {
-            identities: [{ issuer: 'https://token.actions.githubusercontent.com', subject: identity }],
-          },
-        },
-      }],
-      validations: [{
-        expression: 'object.spec.containers.all(container, container.image.startsWith(' +
-          JSON.stringify(imageRepository + '@sha256:') + ')) && ' +
-          'size(images.containers) > 0 && images.containers.all(image, ' +
-          'verifyImageSignatures(image, [attestors.releaseWorkflow]) > 0)',
-        message: 'Release Evidence image requires the approved workflow signature',
-      }],
+      attestors,
+      attestations,
+      validations,
     },
   };
 }
@@ -95,7 +127,7 @@ if (import.meta.main) {
   const release = readRelease(process.env);
   const imageRepository = release.image.split('@')[0];
   if (kind === 'policy') {
-    console.log(JSON.stringify(signaturePolicy(namespace, imageRepository, value)));
+    console.log(JSON.stringify(signaturePolicy(namespace, imageRepository, value, name)));
   } else if (kind === 'pod') {
     console.log(JSON.stringify(releasePod(namespace, readRelease({ ...process.env, RELEASE_IMAGE: value }), name)));
   } else {

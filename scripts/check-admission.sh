@@ -4,8 +4,15 @@ set -euo pipefail
 context=kind-release-evidence
 kubectl() { command kubectl --context "$context" "$@"; }
 
+mode="${1:-staging}"
+case "$mode" in
+  staging) deployment_namespace=release-evidence ;;
+  promotion) deployment_namespace=release-evidence-production ;;
+  *) printf 'Choose staging or promotion.\n' >&2; exit 1 ;;
+esac
+
 diagnostics() {
-  kubectl -n release-evidence get events --sort-by=.lastTimestamp > evidence/kubernetes-events.txt 2>&1 || true
+  kubectl -n "$deployment_namespace" get events --sort-by=.lastTimestamp > evidence/kubernetes-events.txt 2>&1 || true
   kubectl get imagevalidatingpolicies -o yaml > evidence/policy-status.yaml 2>&1 || true
   kubectl get validatingwebhookconfigurations -o yaml > evidence/admission-registration.yaml 2>&1 || true
 }
@@ -22,17 +29,21 @@ registry_secret() {
 }
 
 registry_secret kyverno
-for namespace in release-evidence release-evidence-other-signer; do
+create_policy() {
+  local namespace="$1" signer="$2" promotion_signer="${3:-}"
   kubectl create namespace "$namespace"
   registry_secret "$namespace"
-done
-
-approved_signer="$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF"
-node scripts/kubernetes.mjs policy release-evidence "$approved_signer" |
-  kubectl apply -f -
-node scripts/kubernetes.mjs policy release-evidence-other-signer \
-  "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/alternative.yml@refs/heads/main" |
-  kubectl apply -f -
+  node scripts/kubernetes.mjs policy "$namespace" "$signer" "$promotion_signer" |
+    kubectl apply -f -
+}
+approved_signer="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main"
+if [[ "$mode" == staging ]]; then
+  create_policy release-evidence "$approved_signer"
+  create_policy release-evidence-other-signer \
+    "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/alternative.yml@refs/heads/main"
+else
+  create_policy "$deployment_namespace" "$approved_signer" "$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF"
+fi
 kubectl wait --for='jsonpath={.status.conditionStatus.ready}'=true \
   imagevalidatingpolicies --all --timeout=90s
 
@@ -56,13 +67,27 @@ expect_rejection() {
   return 1
 }
 
-expect_rejection release-evidence "$UNSIGNED_IMAGE" unsigned-image
-expect_rejection release-evidence-other-signer "$RELEASE_IMAGE" unapproved-signer
+if [[ "$mode" == staging ]]; then
+  expect_rejection release-evidence "$UNSIGNED_IMAGE" unsigned-image
+  expect_rejection release-evidence-other-signer "$RELEASE_IMAGE" unapproved-signer
+  expect_rejection release-evidence "$SIGNED_ONLY_IMAGE" missing-release-evidence
+else
+  promotion_type=$(node scripts/evidence.mjs type promotion)
+  if cosign verify-attestation --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF" \
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com --type "$promotion_type" \
+      "$RELEASE_IMAGE" > evidence/existing-promotion.json 2> evidence/promotion-lookup.log; then
+    node scripts/evidence.mjs existing-promotion
+    printf 'Reusing a verified promotion for %s.\n' "$RELEASE_IMAGE"
+  else
+    expect_rejection "$deployment_namespace" "$RELEASE_IMAGE" missing-promotion
+    cosign attest --yes --type "$promotion_type" --predicate evidence/promotion-predicate.json "$RELEASE_IMAGE"
+  fi
+fi
 
-node scripts/kubernetes.mjs pod release-evidence "$RELEASE_IMAGE" > evidence/approved-pod.json
+node scripts/kubernetes.mjs pod "$deployment_namespace" "$RELEASE_IMAGE" > evidence/approved-pod.json
 kubectl create -f evidence/approved-pod.json
-kubectl -n release-evidence wait --for=condition=Ready pod/release-evidence --timeout=120s
-kubectl get --raw /api/v1/namespaces/release-evidence/pods/release-evidence:8080/proxy/v1/release \
+kubectl -n "$deployment_namespace" wait --for=condition=Ready pod/release-evidence --timeout=120s
+kubectl get --raw "/api/v1/namespaces/$deployment_namespace/pods/release-evidence:8080/proxy/v1/release" \
   > evidence/deployed-release.json
 node --input-type=module -e '
   import { deepStrictEqual } from "node:assert/strict";
@@ -71,3 +96,10 @@ node --input-type=module -e '
   deepStrictEqual(JSON.parse(readFileSync("evidence/deployed-release.json")), readRelease(process.env));
 '
 printf 'Approved image is running and reports the tested release digest.\n'
+
+if [[ "$mode" == staging ]]; then
+  node scripts/evidence.mjs staging > evidence/staging-predicate.json
+  cosign attest --yes --type "$(node scripts/evidence.mjs type staging)" \
+    --predicate evidence/staging-predicate.json "$RELEASE_IMAGE"
+  printf 'Staging verified %s. Use this digest for promotion.\n' "$RELEASE_IMAGE"
+fi

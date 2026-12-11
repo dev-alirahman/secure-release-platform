@@ -28,7 +28,7 @@ jobs:
         run: docker build --pull --tag release-evidence:test .
 
   release:
-    name: Scan, sign, and verify admission
+    name: Build evidence and verify staging
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: test
     runs-on: ubuntu-24.04
@@ -54,12 +54,22 @@ jobs:
           docker build --pull \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "dev.release-evidence.build-run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             --tag "$tag" .
           printf 'image_repo=%s\ntag=%s\n' "$image_repo" "$tag" >> "$GITHUB_OUTPUT"
+      - name: Push private candidate and resolve immutable digest
+        id: candidate
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_REPO: ${{ steps.build.outputs.image_repo }}
+          IMAGE_TAG: ${{ steps.build.outputs.tag }}
+        run: bash scripts/publish.sh candidate
       - name: Gate release on fixable high and critical findings
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IMAGE_SRC: remote
         with:
-          image-ref: ${{ steps.build.outputs.tag }}
+          image-ref: ${{ steps.candidate.outputs.digest_ref }}
           format: json
           output: evidence/trivy-report.json
           scanners: vuln
@@ -82,26 +92,31 @@ jobs:
           NODE
       - name: Generate CycloneDX SBOM
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IMAGE_SRC: remote
         with:
-          image-ref: ${{ steps.build.outputs.tag }}
+          image-ref: ${{ steps.candidate.outputs.digest_ref }}
           format: cyclonedx
           output: evidence/sbom.cdx.json
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-      - name: Publish and sign the scanned image by digest
+      - name: Sign the exact scanned digest and attach evidence
         id: publish
         env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE_REPO: ${{ steps.build.outputs.image_repo }}
           IMAGE_TAG: ${{ steps.build.outputs.tag }}
-        run: bash scripts/publish.sh
+          RELEASE_IMAGE: ${{ steps.candidate.outputs.digest_ref }}
+          RELEASE_REVISION: ${{ github.sha }}
+          RELEASE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash scripts/publish.sh evidence
       - name: Start isolated Kubernetes cluster
         uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
         with:
           cluster_name: release-evidence
-      - name: Verify admission and deployed evidence
+      - name: Verify staging admission and attest the deployed release
         env:
-          RELEASE_IMAGE: ${{ steps.publish.outputs.approved }}
+          RELEASE_IMAGE: ${{ steps.candidate.outputs.digest_ref }}
           UNSIGNED_IMAGE: ${{ steps.publish.outputs.unsigned }}
+          SIGNED_ONLY_IMAGE: ${{ steps.publish.outputs.signed_only }}
           RELEASE_REVISION: ${{ github.sha }}
           RELEASE_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: bash scripts/check-admission.sh
