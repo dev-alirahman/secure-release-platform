@@ -12,7 +12,7 @@
 flowchart TD
     A["GitHub Actions builds once"] --> B["GHCR stores the immutable digest"]
     B --> C["Trivy scans the digest"]
-    C --> D["Attach SBOM and SLSA build provenance"]
+    C --> D["Generate SBOM and attest build provenance"]
     D --> E["Sign image, SBOM and scan result"]
     E --> F["Kyverno checks staging admission"]
     F --> G["Publish signed staging evidence"]

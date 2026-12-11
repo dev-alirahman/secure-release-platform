@@ -10,4 +10,4 @@
 
 For forensic checks, use the digest in `/v1/release` to correlate the CI run, signed predicates, approval record, and Argo CD revision. Keep these records in a retention store for a production deployment.
 
-GitHub generates an in-toto `https://slsa.dev/provenance/v1` statement for the exact image digest. Promotion verifies the source repository, workflow, branch, commit, and GitHub-hosted runner. This project makes no claim to a certified SLSA build level.
+GitHub generates and stores an in-toto `https://slsa.dev/provenance/v1` statement for the exact image digest. The staging artifact also retains the signed provenance bundle. Promotion verifies the source repository, workflow, branch, commit, and GitHub-hosted runner. This project makes no claim to a certified SLSA build level.
