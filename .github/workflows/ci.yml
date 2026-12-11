@@ -66,6 +66,20 @@ jobs:
           severity: 'HIGH,CRITICAL'
           ignore-unfixed: true
           exit-code: '1'
+      - name: Report blocked packages
+        if: failure() && hashFiles('evidence/trivy-report.json') != ''
+        run: |
+          node --input-type=module - <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const report = JSON.parse(readFileSync('evidence/trivy-report.json'));
+          for (const result of report.Results ?? []) {
+            for (const item of result.Vulnerabilities ?? []) {
+              const fields = [item.VulnerabilityID, item.PkgName, item.InstalledVersion, item.FixedVersion];
+              const values = fields.map((field) => String(field ?? '').replace(/[^A-Za-z0-9._+:, -]/g, '_'));
+              console.log('finding | ' + values.join(' | '));
+            }
+          }
+          NODE
       - name: Generate CycloneDX SBOM
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
