@@ -2,6 +2,17 @@
 
 The Release Evidence API helps an operator identify what is running. It reports the deployed image digest, source commit, and GitHub Actions run. The project pairs that original service with an automated release pipeline and admission tests.
 
+## Verified V2 release
+
+The [staging run](https://github.com/dev-alirahman/secure-release-platform/actions/runs/48894103126) and [promotion run](https://github.com/dev-alirahman/secure-release-platform/actions/runs/48894783634) tested the same image digest, `sha256:e2cc516d3cffd6bd40ddd8eac1c06e4942f4ac469e0e6131fb90becc07562b4d`.
+
+| Check | Observed result |
+| --- | --- |
+| Staging image signed by the CI workflow but missing the signed SBOM | Kyverno denied admission and reported the missing CycloneDX SBOM. |
+| Staging image with the expected signature, SBOM, and scan attestations | Kyverno admitted the image. The API returned the exact release metadata before CI signed the staging record. |
+| Staged digest before the promotion decision | Kyverno explicitly denied admission and reported the missing promotion attestation. |
+| Same digest after the signed promotion decision | Kyverno admitted the image into the production-like lab namespace. The running API returned the expected digest, commit, and build run URL. |
+
 ## Verified baseline release
 
 [GitHub Actions run #6](https://github.com/dev-alirahman/secure-release-platform/actions/runs/48888850713) built, scanned, published, and signed the API image. The workflow produced a CycloneDX SBOM and verified the exact GitHub Actions signing identity.
