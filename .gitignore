@@ -1,0 +1,6 @@
+/evidence/
+/coverage/
+node_modules/
+.env
+*.pem
+*.key
