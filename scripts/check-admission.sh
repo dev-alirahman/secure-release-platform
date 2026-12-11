@@ -6,7 +6,8 @@ kubectl() { command kubectl --context "$context" "$@"; }
 
 diagnostics() {
   kubectl -n release-evidence get events --sort-by=.lastTimestamp > evidence/kubernetes-events.txt 2>&1 || true
-  kubectl get imagevalidatingpolicies -o yaml > evidence/policy-status.yaml 2>&1 || true
+  kubectl get namespacedimagevalidatingpolicies --all-namespaces -o yaml > evidence/policy-status.yaml 2>&1 || true
+  kubectl get validatingwebhookconfigurations -o yaml > evidence/admission-registration.yaml 2>&1 || true
 }
 trap diagnostics EXIT
 
@@ -33,7 +34,7 @@ node scripts/kubernetes.mjs policy release-evidence-other-signer \
   "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/alternative.yml@refs/heads/main" |
   kubectl apply -f -
 kubectl wait --for='jsonpath={.status.conditionStatus.ready}'=true \
-  imagevalidatingpolicies --all --timeout=90s
+  namespacedimagevalidatingpolicies --all --all-namespaces --timeout=90s
 
 expect_rejection() {
   local namespace="$1" image="$2" name="$3" policy="release-signer-$1"

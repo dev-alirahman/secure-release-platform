@@ -8,13 +8,13 @@ export const trustNamespaces = {
 export function signaturePolicy(namespace, imageRepository, identity) {
   return {
     apiVersion: 'policies.kyverno.io/v1',
-    kind: 'ImageValidatingPolicy',
-    metadata: { name: 'release-signer-' + namespace },
+    kind: 'NamespacedImageValidatingPolicy',
+    metadata: { name: 'release-signer-' + namespace, namespace },
     spec: {
       failurePolicy: 'Fail',
       validationActions: ['Deny'],
+      evaluation: { admission: { enabled: true }, background: { enabled: false } },
       matchConstraints: {
-        namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': namespace } },
         resourceRules: [{
           apiGroups: [''],
           apiVersions: ['v1'],
@@ -22,7 +22,7 @@ export function signaturePolicy(namespace, imageRepository, identity) {
           resources: ['pods'],
         }],
       },
-      matchImageReferences: [{ glob: '*' }],
+      matchImageReferences: [{ expression: 'true' }],
       credentials: { secrets: ['release-registry'] },
       validationConfigurations: {
         mutateDigest: false,
@@ -38,8 +38,9 @@ export function signaturePolicy(namespace, imageRepository, identity) {
         },
       }],
       validations: [{
-        expression: 'size(images.containers) > 0 && images.containers.all(image, ' +
-          'image.startsWith(' + JSON.stringify(imageRepository + '@sha256:') + ') && ' +
+        expression: 'object.spec.containers.all(container, container.image.startsWith(' +
+          JSON.stringify(imageRepository + '@sha256:') + ')) && ' +
+          'size(images.containers) > 0 && images.containers.all(image, ' +
           'verifyImageSignatures(image, [attestors.releaseWorkflow]) > 0)',
         message: 'Release Evidence image requires the approved workflow signature',
       }],
