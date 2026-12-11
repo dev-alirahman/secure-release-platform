@@ -28,7 +28,8 @@ node scripts/kubernetes.mjs policy release-evidence "$approved_signer" |
 node scripts/kubernetes.mjs policy release-evidence-other-signer \
   "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/alternative.yml@refs/heads/main" |
   kubectl apply -f -
-kubectl wait --for=condition=Ready imagevalidatingpolicies --all --timeout=120s
+kubectl wait --for='jsonpath={.status.conditionStatus.ready}'=true \
+  imagevalidatingpolicies --all --timeout=90s
 
 expect_rejection() {
   local namespace="$1" image="$2" name="$3" policy="release-signer-$1"
