@@ -90,7 +90,7 @@ jobs:
             > evidence/environment-reviews.json
           bash scripts/prepare-promotion.sh
       - name: Start isolated Kubernetes cluster
-        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: release-evidence
       - name: Sign the reviewed decision and deploy the unchanged digest
