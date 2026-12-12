@@ -31,10 +31,24 @@ registry_secret() {
 registry_secret kyverno
 create_policy() {
   local namespace="$1" signer="$2" promotion_signer="${3:-}"
+  local manifest="evidence/$namespace-policy.json" log="evidence/$namespace-policy-apply.log" attempt
   kubectl create namespace "$namespace"
   registry_secret "$namespace"
-  node scripts/kubernetes.mjs policy "$namespace" "$signer" "$promotion_signer" |
-    kubectl apply -f -
+  node scripts/kubernetes.mjs policy "$namespace" "$signer" "$promotion_signer" > "$manifest"
+  for ((attempt = 1; attempt <= 12; attempt++)); do
+    if kubectl apply -f "$manifest" > "$log" 2>&1; then
+      cat "$log"
+      return 0
+    fi
+    cat "$log" >&2
+    # Helm's readiness can precede endpoint propagation for Kyverno's policy webhook.
+    if ! grep -Fq 'failed calling webhook "validate-policy.kyverno.svc"' "$log" ||
+       ! grep -Eq 'connection refused|no endpoints available|context deadline exceeded' "$log"; then
+      return 1
+    fi
+    sleep 3
+  done
+  return 1
 }
 approved_signer="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main"
 if [[ "$mode" == staging ]]; then

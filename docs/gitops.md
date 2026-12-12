@@ -4,7 +4,7 @@ Argo CD reads desired state from a deployment repository. Kyverno independently 
 
 ## Prerequisites
 
-- A Kubernetes cluster you administer, a working kubeconfig, `kubectl`, Helm, Docker CLI, Git, and Node.js 24. Select your context explicitly.
+- A Kubernetes cluster you administer, a working kubeconfig, `kubectl`, Helm, Git, and Node.js 24. Select your context explicitly.
 - Argo CD in `argocd`, Kyverno with support for `policies.kyverno.io/v1` image policies, and an optional Prometheus Operator installation for the included monitoring rules. The integration test pins Argo CD v3.6.6 and Kyverno Helm chart 3.9.2.
 - A separate Git repository for desired state with a protected main branch. Configure Argo CD repository access if it's private. Use HTTPS with the repository credentials stored in Argo CD.
 - Read-only access to the exact GHCR package. For a private package, use an account permitted to pull it with a GitHub classic token scoped to `read:packages`. Keep the registry credentials in your cluster's secret-management process and rotate them. The cluster requires egress to GitHub, GHCR, and the Sigstore endpoints used by its verifier.
@@ -19,15 +19,23 @@ kubectl config get-contexts "$RELEASE_CONTEXT"
 kubectl --context "$RELEASE_CONTEXT" get namespace argocd kyverno
 kubectl --context "$RELEASE_CONTEXT" create namespace release-evidence-production
 
-# Run this in a terminal. The CLI prompts for the package read token.
+# Run this in a terminal. The package read token is read without echo.
 registry_config=$(mktemp -d)
-docker --config "$registry_config" login ghcr.io
+read -rp 'GitHub username: ' registry_user
+read -rsp 'GHCR package read token: ' registry_token
+printf '\n'
+printf '%s:%s' "$registry_user" "$registry_token" | node -e '
+  const { readFileSync } = require("node:fs");
+  const auth = readFileSync(0).toString("base64");
+  if (!auth) process.exit(1);
+  process.stdout.write(JSON.stringify({auths: {"ghcr.io": {auth}}}));
+' > "$registry_config/config.json"
+unset registry_token
 for namespace in kyverno release-evidence-production; do
   kubectl --context "$RELEASE_CONTEXT" -n "$namespace" create secret generic release-registry \
     --type=kubernetes.io/dockerconfigjson \
     --from-file=".dockerconfigjson=$registry_config/config.json"
 done
-docker --config "$registry_config" logout ghcr.io
 rm -f "$registry_config/config.json"
 rmdir "$registry_config"
 
