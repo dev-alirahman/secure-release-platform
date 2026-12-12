@@ -21,7 +21,8 @@ git -C "$fixture/config" -c user.name='Release integration' -c user.email='relea
   commit --quiet -m 'Deploy the approved release digest'
 git clone --quiet --bare "$fixture/config" "$fixture/release.git"
 touch "$fixture/release.git/git-daemon-export-ok"
-gateway=$(docker network inspect kind | jq -er '.[0].IPAM.Config[].Gateway | select(contains("."))')
+gateway=$(docker inspect release-evidence-control-plane |
+  jq -er '.[0].NetworkSettings.Networks.kind.Gateway | select(type == "string" and test("^[0-9.]+$"))')
 git_url="http://$gateway:18765/release.git"
 python3 scripts/git-fixture.py "$gateway" "$fixture" > evidence/git-fixture.log 2>&1 &
 git_pid=$!
