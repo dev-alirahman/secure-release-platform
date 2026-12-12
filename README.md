@@ -27,6 +27,12 @@ The release job starts only after the API tests, Gitleaks history scan, and Code
 
 ## See it run
 
+The current CI run passed all 12 tests, Gitleaks, and CodeQL. It generated signed build provenance and staged digest `sha256:2461022365e7610ca8fc5cb487914891191e64545c27f96224b5f450db7fafe1`. [Verified CI and staging](https://github.com/dev-alirahman/secure-release-platform/actions/runs/48901415267)
+
+The promotion workflow verified the same digest and GitHub Environment review, then Argo CD synced it to a disposable Kubernetes cluster. The running API reported the original release and exposed Prometheus metrics. [Verified promotion and Argo CD sync](https://github.com/dev-alirahman/secure-release-platform/actions/runs/48903326588)
+
+The first admission test for this digest recorded Kyverno's explicit denial before the promotion was signed, then admitted the same digest. [Admission test log](https://github.com/dev-alirahman/secure-release-platform/actions/runs/48902561779/job/150397577336)
+
 ![Replay of verified staging and promotion admission checks](docs/demo.gif)
 
 The replay uses recorded output from the [verified staging run](https://github.com/dev-alirahman/secure-release-platform/actions/runs/48894103126) and [verified promotion run](https://github.com/dev-alirahman/secure-release-platform/actions/runs/48894783634). These runs demonstrate the original Cosign and Kyverno checks. The current workflow adds CodeQL, Gitleaks, GitHub build provenance, environment review, and the Argo CD integration test.
@@ -65,5 +71,7 @@ The historical Actions artifacts have a limited retention window. Run the curren
 | `GET /healthz` | Kubernetes readiness check. |
 | `GET /v1/release` | Full source commit, immutable GHCR reference, and build run URL. |
 | `GET /metrics` | Prometheus HTTP request counter without per-user or per-path labels. |
+
+The API reports the release metadata provided by the deployment. The promotion test verifies that the running response matches the independently verified release evidence.
 
 The included CI cluster is disposable. The Argo CD guide covers a separate, persistent cluster you administer. This repository uses the MIT license.
